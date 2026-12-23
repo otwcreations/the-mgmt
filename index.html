@@ -5,32 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Control Room</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
-  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     body { font-family: 'Inter', system-ui, sans-serif; background: #0B1120; color: #E2E8F0; }
     .card { background: #111827; border: 1px solid #1F2937; border-radius: 18px; }
-    .map-tooltip {
-      position: fixed; pointer-events: none; z-index: 60;
-      background: rgba(15, 23, 42, 0.96); border: 1px solid #334155; color: #F8FAFC;
-      padding: 10px 12px; border-radius: 12px; font-size: 12px;
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45); display: none; max-width: 260px;
-    }
-    .pulse-ring { animation: pulseRing 1.8s ease-out infinite; transform-origin: center; }
-    @keyframes pulseRing {
-      0% { r: 6; opacity: 0.9; }
-      100% { r: 18; opacity: 0; }
-    }
     .hm-cell { border-radius: 3px; height: 14px; transition: transform 0.1s ease; }
     .hm-cell:hover { transform: scale(1.25); outline: 1px solid #FFFFFF; }
+    /* Dark Leaflet styling */
+    .leaflet-container { background: #0F172A; font-family: 'Inter', system-ui, sans-serif; }
+    .leaflet-popup-content-wrapper { background: #0F172A; color: #F8FAFC; border: 1px solid #334155; border-radius: 12px; }
+    .leaflet-popup-tip { background: #0F172A; border: 1px solid #334155; }
+    .leaflet-control-zoom a { background: #1E293B !important; color: #F8FAFC !important; border-color: #334155 !important; }
+    .leaflet-control-zoom a:hover { background: #334155 !important; }
+    @keyframes leafletPulse {
+      0% { transform: scale(1); opacity: 0.9; }
+      100% { transform: scale(2.6); opacity: 0; }
+    }
+    .flag-pulse-dot {
+      width: 14px; height: 14px; border-radius: 9999px; position: relative;
+      border: 2px solid #FFFFFF; box-shadow: 0 2px 8px rgba(0,0,0,0.5);
+    }
+    .flag-pulse-ring {
+      position: absolute; inset: -4px; border-radius: 9999px;
+      border: 2px solid #F59E0B; animation: leafletPulse 1.7s ease-out infinite;
+    }
   </style>
 </head>
 <body class="min-h-screen antialiased">
 
-  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-3 rounded-xl text-sm font-medium shadow-xl border"></div>
+  <div id="toast" class="fixed bottom-5 right-5 z-[90] hidden px-4 py-3 rounded-xl text-sm font-medium shadow-xl border"></div>
 
   <!-- Login Screen -->
   <section id="loginView" class="min-h-screen flex items-center justify-center p-4">
@@ -54,9 +61,6 @@
           Sign In
         </button>
       </form>
-      <p id="configWarn" class="mt-4 text-xs text-amber-400/90 hidden">
-        Paste your Apps Script Web App URL into <code>APPS_SCRIPT_URL</code> inside <code>admin.html</code> before deploying.
-      </p>
     </div>
   </section>
 
@@ -94,7 +98,7 @@
         <div class="card p-4">
           <div class="text-[11px] text-slate-400">Any Risk Flag</div>
           <div id="kpiFlags" class="text-2xl font-extrabold text-amber-400 mt-1">0</div>
-          <div id="kpiFlagSub" class="text-[10px] text-slate-400 mt-0.5">TZ • VPN • Bot • Lang</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">TZ • VPN • Bot • Lang</div>
         </div>
         <div class="card p-4">
           <div class="text-[11px] text-slate-400">Repeat Attempts</div>
@@ -131,14 +135,21 @@
         </button>
       </section>
 
-      <!-- Map + Top Charts -->
+      <!-- Zoomable City Map + Top Charts -->
       <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div class="card p-4 lg:col-span-2">
-          <div class="mb-3">
-            <h2 class="text-sm font-bold text-white">Rough Visitor Location Map</h2>
-            <p class="text-xs text-slate-400">Dot color = assigned button color • Pulsing amber ring = TZ/VPN/Bot/Language flag</p>
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h2 class="text-sm font-bold text-white">Zoomable Visitor Location Map</h2>
+              <p class="text-xs text-slate-400">Scroll/pinch to zoom into cities • Dot = assigned color • Pulsing amber ring = flag • Click any dot for details</p>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button id="mapWorldBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">World</button>
+              <button id="mapUsBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">US View</button>
+              <button id="mapFitBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-200 cursor-pointer">Fit Dots</button>
+            </div>
           </div>
-          <div id="mapContainer" class="relative w-full h-80 sm:h-96 bg-slate-950 rounded-xl overflow-hidden border border-slate-800"></div>
+          <div id="mapContainer" class="relative w-full rounded-xl overflow-hidden border border-slate-800" style="height: 380px;"></div>
         </div>
 
         <div class="card p-4 flex flex-col gap-5">
@@ -175,38 +186,32 @@
         </div>
       </section>
 
-      <!-- Searchable Click & Demographics Log (with Color Family Grouping!) -->
+      <!-- Searchable Click & Demographics Log -->
       <section class="card p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-base font-bold text-white">Click &amp; Demographics Log</h2>
-            <p class="text-xs text-slate-400">Filter by risk flag, group by color family, or search by color name, hex, city, ISP, or source.</p>
+            <p class="text-xs text-slate-400">Click any <strong>flag badge</strong> (or row) to inspect every recorded detail for that visitor.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <select id="colorFamilySelect" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200">
               <option value="all">All Color Families</option>
-              <option value="red">Red</option>
-              <option value="orange">Orange</option>
-              <option value="yellow">Yellow</option>
-              <option value="lime">Lime</option>
-              <option value="green">Green</option>
-              <option value="teal">Teal</option>
-              <option value="blue">Blue</option>
-              <option value="purple">Purple</option>
-              <option value="pink">Pink</option>
-              <option value="gray">Gray</option>
+              <option value="red">Red</option><option value="orange">Orange</option><option value="yellow">Yellow</option>
+              <option value="lime">Lime</option><option value="green">Green</option><option value="teal">Teal</option>
+              <option value="blue">Blue</option><option value="purple">Purple</option><option value="pink">Pink</option><option value="gray">Gray</option>
             </select>
             <select id="filterSelect" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200">
               <option value="all">All Visitors</option>
               <option value="us">US Only</option>
               <option value="nonus">Non-US / Overseas</option>
               <option value="flagged">Any Risk Flag</option>
+              <option value="tz">TZ Mismatch</option>
               <option value="vpn">VPN / Datacenter</option>
               <option value="bot">Fast Bot Click (&lt;350ms)</option>
               <option value="lang">Language / Clock Skew</option>
               <option value="repeats">Tried to Re-Click</option>
             </select>
-            <input id="searchInput" type="text" placeholder="Search color, hex, city, source..."
+            <input id="searchInput" type="text" placeholder="Search flag, color, hex, city, source..."
               class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white w-56" />
           </div>
         </div>
@@ -229,7 +234,6 @@
           </table>
         </div>
 
-        <!-- Recent Repeat Attempts -->
         <div class="pt-3 border-t border-slate-800">
           <h3 class="text-xs font-bold text-slate-300 mb-2">Recent Blocked Repeat Attempts</h3>
           <div id="repeatsLog" class="text-[11px] text-slate-400 space-y-1 max-h-36 overflow-y-auto"></div>
@@ -331,8 +335,33 @@
     </main>
   </div>
 
+  <!-- Visitor Details Modal (opens when clicking any flag badge, row, or map dot) -->
+  <div id="detailModal" class="fixed inset-0 z-[80] hidden items-center justify-center bg-black/75 p-4 backdrop-blur-[2px]">
+    <div class="card w-full max-w-lg max-h-[88vh] overflow-y-auto p-6 space-y-4 shadow-2xl">
+      <div class="flex items-start justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div id="dmSwatch" class="w-10 h-10 rounded-xl border-2 border-white/80 flex-shrink-0"></div>
+          <div>
+            <h3 id="dmTitle" class="text-base font-bold text-white">Visitor #—</h3>
+            <div id="dmSubtitle" class="text-xs text-slate-400 font-mono"></div>
+          </div>
+        </div>
+        <button id="dmCloseBtn" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-lg leading-none cursor-pointer">×</button>
+      </div>
+
+      <div id="dmFlagsWrap" class="space-y-1.5"></div>
+
+      <div id="dmGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"></div>
+
+      <div class="flex items-center justify-between pt-3 border-t border-slate-800">
+        <button id="dmZoomMapBtn" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer hidden">Zoom to City on Map</button>
+        <button id="dmDoneBtn" class="ml-auto px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Reset Confirmation Modal -->
-  <div id="resetModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4">
+  <div id="resetModal" class="fixed inset-0 z-[85] hidden items-center justify-center bg-black/70 p-4">
     <div class="card w-full max-w-sm p-6 space-y-4">
       <h3 class="text-lg font-bold text-white">Reset Game to 0?</h3>
       <p class="text-xs text-slate-300 leading-relaxed">
@@ -348,22 +377,21 @@
 
   <!-- Admin Interactive Egg Preview Overlay -->
   <iframe id="adminEggPreviewFrame" title="Easter Egg Preview" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
-    class="fixed inset-0 w-screen h-screen z-[70] border-0 hidden bg-slate-950/40 backdrop-blur-[1px]"></iframe>
-  <div id="mapTooltip" class="map-tooltip"></div>
+    class="fixed inset-0 w-screen h-screen z-[95] border-0 hidden bg-slate-950/40 backdrop-blur-[1px]"></iframe>
 
   <script>
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw3n9M5INJ2hsfKh1UZl9QYLL8P-aF9tA_GmoCW1d2F61UmhwzlxlX3vfQNY1eK59QdrQ/exec';
     const ADMIN_TOK_KEY = '_pm_admin_tok_v1';
 
     let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '', pendingCustomCode = '';
-    let splitChart = null, countryChart = null, sourceChart = null, deviceChart = null, worldAtlasCache = null;
-
-    function isConfigured() { return APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith('https://'); }
+    let splitChart = null, countryChart = null, sourceChart = null, deviceChart = null;
+    let leafletMap = null, leafletMarkersLayer = null;
+    let activeDetailClick = null;
 
     function showToast(msg, isError) {
       const t = document.getElementById('toast');
       t.textContent = msg;
-      t.className = 'fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl text-sm font-medium shadow-xl border ' +
+      t.className = 'fixed bottom-5 right-5 z-[90] px-4 py-3 rounded-xl text-sm font-medium shadow-xl border ' +
         (isError ? 'bg-rose-950 border-rose-700 text-rose-100' : 'bg-slate-900 border-slate-700 text-emerald-300');
       t.classList.remove('hidden');
       clearTimeout(window._toastTimer);
@@ -383,9 +411,9 @@
       const g = (parseInt(c.slice(2,4),16) || 0) / 255;
       const b = (parseInt(c.slice(4,6),16) || 0) / 255;
       const max = Math.max(r,g,b), min = Math.min(r,g,b);
-      let h = 0, s = 0, l = (max+min)/2;
+      let h = 0, s = 0;
       if (max !== min) {
-        const d = max - min;
+        const d = max - min, l = (max + min) / 2;
         s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
         if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
         else if (max === g) h = (b - r) / d + 2;
@@ -407,13 +435,89 @@
 
     function hasAnyFlag(c) { return Boolean(c.tzMismatch || c.vpnSuspect || c.botSpeed || c.langSkew); }
 
+    /* ---- Visitor Detail Modal ---- */
+    function openVisitorModal(num) {
+      const c = allClicks.find(x => Number(x.number) === Number(num));
+      if (!c) return;
+      activeDetailClick = c;
+      const fam = getColorFamily(c.colorHex);
+
+      document.getElementById('dmSwatch').style.backgroundColor = c.colorHex || '#8B5CF6';
+      document.getElementById('dmTitle').textContent = `#${c.number} • ${c.colorName}`;
+      document.getElementById('dmSubtitle').textContent = `${fam.toUpperCase()} family • ${c.colorHex} • ${(c.timestamp || '').replace('T', ' ').slice(0, 19)} UTC`;
+
+      const flagNotes = [];
+      if (c.tzMismatch) flagNotes.push({ label: 'TZ — Timezone Mismatch', color: 'amber', desc: `Browser timezone (${c.browserTz || 'unknown'}) doesn't match IP timezone (${c.ipTz || 'unknown'}) / country (${c.countryCode || 'XX'}).` });
+      if (c.vpnSuspect) flagNotes.push({ label: 'VPN — Cloud / Datacenter ISP', color: 'rose', desc: `Network ISP "${c.isp || 'unknown'}" matched a known VPN, proxy, or cloud-hosting provider.` });
+      if (c.botSpeed) flagNotes.push({ label: 'Bot — Ultra-Fast Click', color: 'purple', desc: `Clicked Pick Me in ${c.timeToClickMs} ms (under 350 ms threshold).` });
+      if (c.langSkew) flagNotes.push({ label: 'Lang — Language / Clock Skew', color: 'sky', desc: `Browser language (${c.browserLang || 'unknown'}) or UTC offset (${c.tzOffsetMin ?? 'n/a'} min) looks unusual for a US IP.` });
+
+      const colorMap = {
+        amber: 'bg-amber-500/15 border-amber-500/40 text-amber-200',
+        rose: 'bg-rose-500/15 border-rose-500/40 text-rose-200',
+        purple: 'bg-purple-500/15 border-purple-500/40 text-purple-200',
+        sky: 'bg-sky-500/15 border-sky-500/40 text-sky-200'
+      };
+      document.getElementById('dmFlagsWrap').innerHTML = flagNotes.length
+        ? flagNotes.map(f => `<div class="p-2.5 rounded-xl border ${colorMap[f.color]} text-xs"><div class="font-bold">${esc(f.label)}</div><div class="opacity-90 mt-0.5">${esc(f.desc)}</div></div>`).join('')
+        : '<div class="p-2.5 rounded-xl border bg-emerald-500/15 border-emerald-500/40 text-emerald-200 text-xs font-semibold">Clean — no risk flags triggered.</div>';
+
+      const fields = [
+        ['Rough Location', [c.city, c.region, c.country].filter(Boolean).join(', ') || 'Unknown'],
+        ['Country Code', c.countryCode || 'XX'],
+        ['Coordinates', (c.lat !== null && c.lng !== null && !isNaN(c.lat) && !isNaN(c.lng)) ? `${Number(c.lat).toFixed(4)}, ${Number(c.lng).toFixed(4)}` : 'Not available'],
+        ['IP Address', c.ip || 'unknown'],
+        ['ISP / Network', c.isp || 'Unknown'],
+        ['Browser Timezone', c.browserTz || 'Unknown'],
+        ['IP Timezone', c.ipTz || 'Unknown'],
+        ['UTC Offset (min)', c.tzOffsetMin !== null && c.tzOffsetMin !== undefined ? String(c.tzOffsetMin) : '—'],
+        ['Browser Language', c.browserLang || 'Unknown'],
+        ['Time to Click', c.timeToClickMs !== null && c.timeToClickMs !== undefined ? `${(c.timeToClickMs / 1000).toFixed(2)}s (${c.timeToClickMs} ms)` : '—'],
+        ['Traffic Source', c.source || 'Direct'],
+        ['Referrer URL', c.referrer || 'None / Direct'],
+        ['Device / OS', `${c.deviceType || 'Desktop'} • ${c.os || 'Other'}`],
+        ['Browser', c.browser || 'Other'],
+        ['Fingerprint Prefix', c.fingerprintShort || '—'],
+        ['Blocked Re-Clicks', String(c.repeatCount || 0)]
+      ];
+      document.getElementById('dmGrid').innerHTML = fields.map(([k, v]) => `
+        <div class="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800">
+          <div class="text-[10px] uppercase tracking-wider text-slate-500">${esc(k)}</div>
+          <div class="text-slate-100 font-medium mt-0.5 break-all">${esc(v)}</div>
+        </div>`).join('');
+
+      const zoomBtn = document.getElementById('dmZoomMapBtn');
+      if (c.lat !== null && c.lng !== null && !isNaN(c.lat) && !isNaN(c.lng)) {
+        zoomBtn.classList.remove('hidden');
+      } else {
+        zoomBtn.classList.add('hidden');
+      }
+
+      document.getElementById('detailModal').classList.remove('hidden');
+      document.getElementById('detailModal').classList.add('flex');
+    }
+
+    function closeDetailModal() {
+      document.getElementById('detailModal').classList.add('hidden');
+      document.getElementById('detailModal').classList.remove('flex');
+    }
+    document.getElementById('dmCloseBtn').addEventListener('click', closeDetailModal);
+    document.getElementById('dmDoneBtn').addEventListener('click', closeDetailModal);
+    document.getElementById('detailModal').addEventListener('click', (e) => { if (e.target.id === 'detailModal') closeDetailModal(); });
+    document.getElementById('dmZoomMapBtn').addEventListener('click', () => {
+      if (activeDetailClick && leafletMap && activeDetailClick.lat !== null && activeDetailClick.lng !== null) {
+        closeDetailModal();
+        document.getElementById('mapContainer').scrollIntoView({ behavior: 'smooth', block: 'center' });
+        setTimeout(() => { leafletMap.setView([activeDetailClick.lat, activeDetailClick.lng], 11, { animate: true }); }, 250);
+      }
+    });
+
     /* ---- Auth ---- */
     document.getElementById('loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       const pw = document.getElementById('pwInput').value;
       const errEl = document.getElementById('loginError');
       errEl.classList.add('hidden');
-      if (!isConfigured()) { errEl.textContent = 'Set APPS_SCRIPT_URL in admin.html first.'; errEl.classList.remove('hidden'); return; }
       try {
         const res = await callApi({ action: 'adminLogin', password: pw });
         if (res.ok && res.adminToken) {
@@ -480,6 +584,59 @@
       renderEggsList();
     }
 
+    /* ---- Zoomable City Map (Leaflet + Keyless ArcGIS Dark Gray + City Labels) ---- */
+    function initLeafletMap() {
+      if (leafletMap) return;
+      leafletMap = L.map('mapContainer', {
+        center: [25, -10],
+        zoom: 2,
+        minZoom: 2,
+        maxZoom: 16,
+        worldCopyJump: true
+      });
+      // Base dark gray canvas tiles (notice ArcGIS {z}/{y}/{x} order!)
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16,
+        attribution: 'Tiles &copy; Esri'
+      }).addTo(leafletMap);
+      // City/country/road label overlay so zooming reveals actual cities clearly
+      L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16
+      }).addTo(leafletMap);
+
+      leafletMarkersLayer = L.layerGroup().addTo(leafletMap);
+    }
+
+    function renderMap() {
+      initLeafletMap();
+      setTimeout(() => leafletMap.invalidateSize(), 120);
+      leafletMarkersLayer.clearLayers();
+
+      const coords = [];
+      allClicks.filter(c => c.lat !== null && c.lng !== null && !isNaN(c.lat) && !isNaN(c.lng)).forEach(c => {
+        coords.push([c.lat, c.lng]);
+        const flagged = hasAnyFlag(c);
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="flag-pulse-dot" style="background:${esc(c.colorHex || '#8B5CF6')}">${flagged ? '<div class="flag-pulse-ring"></div>' : ''}</div>`,
+          iconSize: [14, 14],
+          iconAnchor: [7, 7]
+        });
+        const marker = L.marker([c.lat, c.lng], { icon }).addTo(leafletMarkersLayer);
+        marker.bindTooltip(`<strong>#${c.number} • ${esc(c.colorName)}</strong><br/>${esc([c.city, c.region, c.country].filter(Boolean).join(', '))}`, { direction: 'top', offset: [0, -8] });
+        marker.on('click', () => openVisitorModal(c.number));
+      });
+      window._lastMapCoords = coords;
+    }
+
+    document.getElementById('mapWorldBtn').addEventListener('click', () => { if (leafletMap) leafletMap.setView([25, 0], 2); });
+    document.getElementById('mapUsBtn').addEventListener('click', () => { if (leafletMap) leafletMap.setView([39.5, -98.35], 4); });
+    document.getElementById('mapFitBtn').addEventListener('click', () => {
+      if (leafletMap && window._lastMapCoords && window._lastMapCoords.length) {
+        leafletMap.fitBounds(L.latLngBounds(window._lastMapCoords).pad(0.25), { maxZoom: 11 });
+      }
+    });
+
     function renderCharts(us, nonUs, flags) {
       const cleanUs = Math.max(0, us - allClicks.filter(c => (c.countryCode || '').toUpperCase() === 'US' && hasAnyFlag(c)).length);
       if (splitChart) splitChart.destroy();
@@ -528,20 +685,15 @@
         if (!c.timestamp) return;
         const d = new Date(c.timestamp);
         if (isNaN(d.getTime())) return;
-        // Convert to US Mountain Time (America/Denver)
         const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Denver', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(d);
         const wd = (parts.find(p => p.type === 'weekday') || {}).value;
         let hr = parseInt((parts.find(p => p.type === 'hour') || {}).value, 10);
         if (hr === 24) hr = 0;
         const di = days.indexOf(wd);
-        if (di >= 0 && hr >= 0 && hr < 24) {
-          grid[di][hr]++;
-          if (grid[di][hr] > maxVal) maxVal = grid[di][hr];
-        }
+        if (di >= 0 && hr >= 0 && hr < 24) { grid[di][hr]++; if (grid[di][hr] > maxVal) maxVal = grid[di][hr]; }
       });
 
-      const el = document.getElementById('heatmapGrid');
-      el.innerHTML = days.map((day, di) => {
+      document.getElementById('heatmapGrid').innerHTML = days.map((day, di) => {
         const cells = grid[di].map((val, hr) => {
           const alpha = val === 0 ? 0.08 : 0.25 + (val / maxVal) * 0.75;
           const color = val === 0 ? '#1E293B' : `rgba(139, 92, 246, ${alpha.toFixed(2)})`;
@@ -549,45 +701,6 @@
         }).join('');
         return `<div class="flex items-center gap-1.5"><span class="w-7 text-slate-400 text-right">${day}</span><div class="grid gap-[2px] flex-1" style="grid-template-columns:repeat(24,minmax(0,1fr))">${cells}</div></div>`;
       }).join('');
-    }
-
-    async function renderMap() {
-      const container = document.getElementById('mapContainer');
-      const w = container.clientWidth || 680, h = container.clientHeight || 360;
-      container.innerHTML = '';
-      const svg = d3.select(container).append('svg').attr('width', '100%').attr('height', '100%').attr('viewBox', `0 0 ${w} ${h}`);
-      const projection = d3.geoNaturalEarth1().scale(w / 5.7).translate([w / 2, h / 1.9]);
-      const path = d3.geoPath(projection);
-      try {
-        if (!worldAtlasCache) worldAtlasCache = await d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json');
-        const countries = topojson.feature(worldAtlasCache, worldAtlasCache.objects.countries);
-        svg.append('g').selectAll('path').data(countries.features).join('path')
-          .attr('d', path).attr('fill', '#1E293B').attr('stroke', '#0F172A').attr('stroke-width', 0.6);
-      } catch (e) {}
-
-      const tooltip = document.getElementById('mapTooltip');
-      allClicks.filter(c => c.lat !== null && c.lng !== null && !isNaN(c.lat) && !isNaN(c.lng)).forEach(c => {
-        const pt = projection([c.lng, c.lat]);
-        if (!pt) return;
-        const flagged = hasAnyFlag(c);
-        const g = svg.append('g').attr('transform', `translate(${pt[0]},${pt[1]})`).style('cursor', 'pointer');
-        if (flagged) g.append('circle').attr('r', 6).attr('fill', 'none').attr('stroke', '#F59E0B').attr('stroke-width', 2).attr('class', 'pulse-ring');
-        g.append('circle').attr('r', 6).attr('fill', c.colorHex || '#8B5CF6').attr('stroke', '#FFFFFF').attr('stroke-width', 1.5)
-          .on('mouseenter', () => {
-            const tags = [];
-            if (c.tzMismatch) tags.push('TZ Mismatch');
-            if (c.vpnSuspect) tags.push('VPN/Cloud');
-            if (c.botSpeed) tags.push('Fast Bot');
-            if (c.langSkew) tags.push('Lang/Clock Skew');
-            tooltip.innerHTML = `<div class="font-bold text-white">#${c.number} • ${esc(c.colorName)}</div>
-              <div class="text-slate-300 mt-0.5">${esc([c.city, c.region, c.country].filter(Boolean).join(', '))}</div>
-              <div class="text-slate-400">${esc(c.isp || '')} • ${esc(c.source || 'Direct')}</div>
-              ${tags.length ? '<div class="text-amber-400 font-semibold mt-1">⚠ ' + esc(tags.join(', ')) + '</div>' : ''}`;
-            tooltip.style.display = 'block';
-          })
-          .on('mousemove', ev => { tooltip.style.left = (ev.clientX + 14) + 'px'; tooltip.style.top = (ev.clientY + 14) + 'px'; })
-          .on('mouseleave', () => { tooltip.style.display = 'none'; });
-      });
     }
 
     document.getElementById('filterSelect').addEventListener('change', renderClicksTable);
@@ -605,12 +718,21 @@
         if (mode === 'us' && (c.countryCode || '').toUpperCase() !== 'US') return false;
         if (mode === 'nonus' && (c.countryCode || '').toUpperCase() === 'US') return false;
         if (mode === 'flagged' && !hasAnyFlag(c)) return false;
+        if (mode === 'tz' && !c.tzMismatch) return false;
         if (mode === 'vpn' && !c.vpnSuspect) return false;
         if (mode === 'bot' && !c.botSpeed) return false;
         if (mode === 'lang' && !c.langSkew) return false;
         if (mode === 'repeats' && !(c.repeatCount > 0)) return false;
         if (q) {
-          const hay = [c.colorName, c.colorHex, cFam, c.city, c.region, c.country, c.isp, c.ip, c.source, c.deviceType, c.os, c.number].join(' ').toLowerCase();
+          const flagTerms = [
+            c.tzMismatch ? 'tz timezone mismatch' : '',
+            c.vpnSuspect ? 'vpn cloud datacenter proxy' : '',
+            c.botSpeed ? 'bot fast speed' : '',
+            c.langSkew ? 'lang language clock skew' : '',
+            hasAnyFlag(c) ? 'flagged risk' : 'clean',
+            c.repeatCount > 0 ? 'repeat reclick' : ''
+          ].join(' ');
+          const hay = [c.colorName, c.colorHex, cFam, flagTerms, c.city, c.region, c.country, c.isp, c.ip, c.source, c.deviceType, c.os, c.number].join(' ').toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -627,13 +749,13 @@
       body.innerHTML = rows.map(c => {
         const cFam = getColorFamily(c.colorHex);
         const badges = [];
-        if (c.tzMismatch) badges.push('<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">TZ</span>');
-        if (c.vpnSuspect) badges.push('<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">VPN</span>');
-        if (c.botSpeed) badges.push('<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">Bot</span>');
-        if (c.langSkew) badges.push('<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">Lang</span>');
+        if (c.tzMismatch) badges.push(`<button type="button" data-inspect="${c.number}" class="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 font-semibold cursor-pointer">TZ</button>`);
+        if (c.vpnSuspect) badges.push(`<button type="button" data-inspect="${c.number}" class="px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 font-semibold cursor-pointer">VPN</button>`);
+        if (c.botSpeed) badges.push(`<button type="button" data-inspect="${c.number}" class="px-1.5 py-0.5 rounded bg-purple-500/20 hover:bg-purple-500/35 text-purple-300 font-semibold cursor-pointer">Bot</button>`);
+        if (c.langSkew) badges.push(`<button type="button" data-inspect="${c.number}" class="px-1.5 py-0.5 rounded bg-sky-500/20 hover:bg-sky-500/35 text-sky-300 font-semibold cursor-pointer">Lang</button>`);
         const speedTxt = c.timeToClickMs !== null && c.timeToClickMs !== '' ? (c.timeToClickMs / 1000).toFixed(2) + 's' : '—';
         return `
-        <tr class="hover:bg-slate-800/40">
+        <tr class="hover:bg-slate-800/40 cursor-pointer" data-row-inspect="${c.number}">
           <td class="py-2.5 pr-3 font-bold text-white">#${c.number}</td>
           <td class="py-2.5 pr-3">
             <div class="flex items-center gap-2">
@@ -647,14 +769,21 @@
           <td class="py-2.5 pr-3 text-slate-300"><div>${esc([c.city, c.region, c.country].filter(Boolean).join(', ') || 'Unknown')}</div><div class="text-[10px] text-slate-500">${esc(c.isp || '')}</div></td>
           <td class="py-2.5 pr-3 text-slate-300"><div>${esc(c.source || 'Direct')}</div><div class="text-[10px] text-slate-500">${esc(c.deviceType)} • ${esc(c.os)} • ${esc(c.browser)}</div></td>
           <td class="py-2.5 pr-3 font-mono ${c.botSpeed ? 'text-purple-300 font-semibold' : 'text-slate-300'}">${speedTxt}</td>
-          <td class="py-2.5 pr-3"><div class="flex flex-wrap gap-1">${badges.length ? badges.join('') : '<span class="text-emerald-400">Clean</span>'}</div></td>
+          <td class="py-2.5 pr-3"><div class="flex flex-wrap gap-1">${badges.length ? badges.join('') : `<button type="button" data-inspect="${c.number}" class="text-emerald-400 hover:underline cursor-pointer">Clean</button>`}</div></td>
           <td class="py-2.5 pr-3 font-semibold ${c.repeatCount > 0 ? 'text-rose-400' : 'text-slate-500'}">${c.repeatCount || 0}</td>
-          <td class="py-2.5"><button data-del="${c.number}" class="text-rose-400 hover:text-rose-300 cursor-pointer">Delete</button></td>
+          <td class="py-2.5"><button type="button" data-del="${c.number}" class="text-rose-400 hover:text-rose-300 cursor-pointer">Delete</button></td>
         </tr>`;
       }).join('');
 
+      body.querySelectorAll('[data-inspect]').forEach(btn => {
+        btn.addEventListener('click', (ev) => { ev.stopPropagation(); openVisitorModal(btn.dataset.inspect); });
+      });
+      body.querySelectorAll('[data-row-inspect]').forEach(tr => {
+        tr.addEventListener('click', () => openVisitorModal(tr.dataset.rowInspect));
+      });
       body.querySelectorAll('[data-del]').forEach(btn => {
-        btn.addEventListener('click', async () => {
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
           const num = Number(btn.dataset.del);
           const res = await callApi({ action: 'adminDeleteClick', adminToken, number: num });
           if (res.ok) { showToast('Deleted #' + num); await loadAdminState(); }
@@ -664,18 +793,16 @@
 
     function renderRepeatsLog() {
       const el = document.getElementById('repeatsLog');
-      if (!allRepeats.length) {
-        el.innerHTML = '<div class="text-slate-500">No blocked repeat attempts yet.</div>';
-        return;
-      }
+      if (!allRepeats.length) { el.innerHTML = '<div class="text-slate-500">No blocked repeat attempts yet.</div>'; return; }
       el.innerHTML = allRepeats.map(r => `
-        <div class="flex flex-wrap items-center gap-2 py-1 border-b border-slate-800/50">
+        <div class="flex flex-wrap items-center gap-2 py-1 border-b border-slate-800/50 cursor-pointer hover:bg-slate-800/30 rounded px-1" data-rep-inspect="${r.matchedNumber}">
           <span class="text-rose-400 font-semibold">Blocked #${r.matchedNumber}</span>
           <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">matched by ${esc(r.matchReason)}</span>
           <span>${esc([r.city, r.country].filter(Boolean).join(', '))}</span>
           <span class="text-slate-500">${esc(r.isp || '')}</span>
           <span class="ml-auto text-slate-500">${esc((r.timestamp || '').slice(0, 16).replace('T', ' '))}</span>
         </div>`).join('');
+      el.querySelectorAll('[data-rep-inspect]').forEach(row => row.addEventListener('click', () => openVisitorModal(row.dataset.repInspect)));
     }
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {
@@ -718,14 +845,14 @@
         document.getElementById('eggImagePreviewWrap').classList.add('flex');
         if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Surprise Drop';
         if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
-        showToast('Nano Banana image saved to Drive & attached! Now click Build Interactive Egg or Drop.');
+        showToast('Nano Banana image saved to Drive & attached! Now click Build / Tweak Full-Screen Animation or Drop.');
       } else showToast(res.error || 'Nano Banana failed', true);
     });
 
     document.getElementById('runGeminiInteractiveBtn').addEventListener('click', async () => {
       const prompt = document.getElementById('eggPrompt').value.trim();
       if (!prompt) return showToast('Describe the full-screen Easter egg first.', true);
-      showToast('Gemini is building your interactive full-screen Easter egg...');
+      showToast('Gemini is building your interactive full-screen animation...');
       const res = await callApi({ action: 'adminGeminiCommand', adminToken, mode: 'interactive', prompt, existingImageUrl: pendingEggImg, existingCode: pendingCustomCode });
       if (res.ok && res.customCode) {
         pendingCustomCode = res.customCode;
@@ -733,7 +860,7 @@
         document.getElementById('interactiveReadyWrap').classList.add('flex');
         if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Interactive Egg';
         if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
-        showToast('Interactive egg built! Click Test Preview or Save & Drop.');
+        showToast('Interactive animation built! Click Test Preview or Save & Drop.');
       } else showToast(res.error || 'Failed to build interactive egg', true);
     });
 
@@ -771,16 +898,13 @@
         title: document.getElementById('eggTitleInput').value.trim() || 'Surprise!',
         message: document.getElementById('eggMsgInput').value.trim(),
         emoji: document.getElementById('eggEmojiInput').value.trim() || '✨',
-        imageUrl: pendingEggImg,
-        customCode: pendingCustomCode,
+        imageUrl: pendingEggImg, customCode: pendingCustomCode,
         confetti: document.getElementById('eggConfettiInput').checked,
         scheduledDate: document.getElementById('eggDateInput').value,
-        prompt: document.getElementById('eggPrompt').value.trim(),
-        active: true
+        prompt: document.getElementById('eggPrompt').value.trim(), active: true
       });
       if (res.ok) {
-        pendingEggImg = '';
-        pendingCustomCode = '';
+        pendingEggImg = ''; pendingCustomCode = '';
         document.getElementById('eggImagePreviewWrap').classList.add('hidden');
         document.getElementById('interactiveReadyWrap').classList.add('hidden');
         showToast('Easter egg saved & turned ON live!');
@@ -841,16 +965,10 @@
 
     function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 
-    if (!isConfigured()) {
-      document.getElementById('configWarn').classList.remove('hidden');
-    } else {
-      try {
-        const saved = localStorage.getItem(ADMIN_TOK_KEY);
-        if (saved) { adminToken = saved; document.getElementById('loginView').classList.add('hidden'); document.getElementById('adminView').classList.remove('hidden'); loadAdminState(); }
-      } catch (e) {}
-    }
-
-    window.addEventListener('resize', () => { if (!document.getElementById('adminView').classList.contains('hidden')) renderMap(); });
+    try {
+      const saved = localStorage.getItem(ADMIN_TOK_KEY);
+      if (saved) { adminToken = saved; document.getElementById('loginView').classList.add('hidden'); document.getElementById('adminView').classList.remove('hidden'); loadAdminState(); }
+    } catch (e) {}
   </script>
 </body>
 </html>
