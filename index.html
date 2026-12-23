@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Control Room</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, sans-serif; background: #0B1120; color: #E2E8F0; }
+    .card { background: #111827; border: 1px solid #1F2937; border-radius: 18px; }
+    .map-tooltip {
+      position: fixed; pointer-events: none; z-index: 60;
+      background: rgba(15, 23, 42, 0.96); border: 1px solid #334155; color: #F8FAFC;
+      padding: 10px 12px; border-radius: 12px; font-size: 12px;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45); display: none; max-width: 260px;
+    }
+    .pulse-ring { animation: pulseRing 1.8s ease-out infinite; transform-origin: center; }
+    @keyframes pulseRing {
+      0% { r: 6; opacity: 0.9; }
+      100% { r: 18; opacity: 0; }
+    }
+    .hm-cell { border-radius: 3px; height: 14px; transition: transform 0.1s ease; }
+    .hm-cell:hover { transform: scale(1.25); outline: 1px solid #FFFFFF; }
+  </style>
+</head>
+<body class="min-h-screen antialiased">
+
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden px-4 py-3 rounded-xl text-sm font-medium shadow-xl border"></div>
+
+  <!-- Login Screen -->
+  <section id="loginView" class="min-h-screen flex items-center justify-center p-4">
+    <div class="card w-full max-w-sm p-7 shadow-2xl">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-10 h-10 rounded-xl bg-violet-600/20 border border-violet-500/40 flex items-center justify-center text-lg">🔐</div>
+        <div>
+          <h1 class="text-lg font-bold text-white">Control Room</h1>
+          <p class="text-xs text-slate-400">Private branch access only</p>
+        </div>
+      </div>
+      <form id="loginForm" class="space-y-4">
+        <div>
+          <label class="block text-xs font-medium text-slate-300 mb-1.5" for="pwInput">Admin Password</label>
+          <input id="pwInput" type="password" autocomplete="current-password" placeholder="Enter password"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white text-sm focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        </div>
+        <div id="loginError" class="text-xs text-rose-400 hidden"></div>
+        <button type="submit" id="loginBtn"
+          class="w-full py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-sm transition cursor-pointer">
+          Sign In
+        </button>
+      </form>
+      <p id="configWarn" class="mt-4 text-xs text-amber-400/90 hidden">
+        Paste your Apps Script Web App URL into <code>APPS_SCRIPT_URL</code> inside <code>admin.html</code> before deploying.
+      </p>
+    </div>
+  </section>
+
+  <!-- Main Admin Dashboard -->
+  <div id="adminView" class="hidden min-h-screen">
+    <header class="sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-8 h-8 rounded-lg bg-violet-600 flex items-center justify-center text-white font-bold text-sm">P</div>
+          <h1 class="font-bold text-white text-sm sm:text-base truncate">Pick Me — Admin Portal</h1>
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="refreshBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer">Refresh</button>
+          <button id="exportCsvBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 cursor-pointer">Export CSV</button>
+          <button id="logoutBtn" class="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs font-medium text-rose-300 cursor-pointer">Log Out</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+      <!-- KPI Row -->
+      <section class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">Total Clicks</div>
+          <div id="kpiTotal" class="text-2xl font-extrabold text-white mt-1">0</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">US Visitors</div>
+          <div id="kpiUs" class="text-2xl font-extrabold text-emerald-400 mt-1">0</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">Overseas</div>
+          <div id="kpiNonUs" class="text-2xl font-extrabold text-sky-400 mt-1">0</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">Any Risk Flag</div>
+          <div id="kpiFlags" class="text-2xl font-extrabold text-amber-400 mt-1">0</div>
+          <div id="kpiFlagSub" class="text-[10px] text-slate-400 mt-0.5">TZ • VPN • Bot • Lang</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">Repeat Attempts</div>
+          <div id="kpiRepeats" class="text-2xl font-extrabold text-rose-400 mt-1">0</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Blocked re-clicks</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-[11px] text-slate-400">Bounce / Hesitation</div>
+          <div id="kpiBounce" class="text-2xl font-extrabold text-violet-300 mt-1">—</div>
+          <div id="kpiVisitsSub" class="text-[10px] text-slate-400 mt-0.5">0 visits</div>
+        </div>
+      </section>
+
+      <!-- Live Color Queue Strip -->
+      <section class="card p-4 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-6">
+          <div class="flex items-center gap-3">
+            <div id="curBtnSwatch" class="w-10 h-10 rounded-xl border-2 border-white/80 shadow"></div>
+            <div>
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">Current Button (Next Assigned)</div>
+              <div id="curBtnHex" class="text-sm font-mono font-semibold text-white">—</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-3">
+            <div id="curBgSwatch" class="w-10 h-10 rounded-xl border-2 border-white/80 shadow"></div>
+            <div>
+              <div class="text-[11px] uppercase tracking-wider text-slate-400">Current Background (On Deck)</div>
+              <div id="curBgHex" class="text-sm font-mono font-semibold text-white">—</div>
+            </div>
+          </div>
+        </div>
+        <button id="openResetModalBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold cursor-pointer">
+          Reset Game to 0
+        </button>
+      </section>
+
+      <!-- Map + Top Charts -->
+      <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="card p-4 lg:col-span-2">
+          <div class="mb-3">
+            <h2 class="text-sm font-bold text-white">Rough Visitor Location Map</h2>
+            <p class="text-xs text-slate-400">Dot color = assigned button color • Pulsing amber ring = TZ/VPN/Bot/Language flag</p>
+          </div>
+          <div id="mapContainer" class="relative w-full h-80 sm:h-96 bg-slate-950 rounded-xl overflow-hidden border border-slate-800"></div>
+        </div>
+
+        <div class="card p-4 flex flex-col gap-5">
+          <div>
+            <h2 class="text-sm font-bold text-white mb-2">US vs Overseas vs Flagged</h2>
+            <div class="relative h-44"><canvas id="splitChart"></canvas></div>
+          </div>
+          <div>
+            <h2 class="text-sm font-bold text-white mb-2">Top Countries</h2>
+            <div class="relative h-44"><canvas id="countryChart"></canvas></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sources + Devices + Activity Heatmap -->
+      <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="card p-4">
+          <h2 class="text-sm font-bold text-white mb-1">Traffic Sources / Referrers</h2>
+          <p class="text-[11px] text-slate-400 mb-3">Use <code>?ref=instagram</code> or <code>?ref=tiktok</code> links to tag posts.</p>
+          <div class="relative h-48"><canvas id="sourceChart"></canvas></div>
+        </div>
+        <div class="card p-4">
+          <h2 class="text-sm font-bold text-white mb-1">Device &amp; OS Breakdown</h2>
+          <p class="text-[11px] text-slate-400 mb-3">Spots mobile followers vs. desktop/emulator traffic.</p>
+          <div class="relative h-48"><canvas id="deviceChart"></canvas></div>
+        </div>
+        <div class="card p-4">
+          <h2 class="text-sm font-bold text-white mb-1">Activity Heatmap (US Mountain)</h2>
+          <p class="text-[11px] text-slate-400 mb-3">Bright 2–5 AM blocks often hint at overseas traffic.</p>
+          <div id="heatmapGrid" class="space-y-1 text-[10px]"></div>
+          <div class="flex justify-between text-[10px] text-slate-500 mt-2 pl-8">
+            <span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Searchable Click & Demographics Log (with Color Family Grouping!) -->
+      <section class="card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-base font-bold text-white">Click &amp; Demographics Log</h2>
+            <p class="text-xs text-slate-400">Filter by risk flag, group by color family, or search by color name, hex, city, ISP, or source.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="colorFamilySelect" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200">
+              <option value="all">All Color Families</option>
+              <option value="red">Red</option>
+              <option value="orange">Orange</option>
+              <option value="yellow">Yellow</option>
+              <option value="lime">Lime</option>
+              <option value="green">Green</option>
+              <option value="teal">Teal</option>
+              <option value="blue">Blue</option>
+              <option value="purple">Purple</option>
+              <option value="pink">Pink</option>
+              <option value="gray">Gray</option>
+            </select>
+            <select id="filterSelect" class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200">
+              <option value="all">All Visitors</option>
+              <option value="us">US Only</option>
+              <option value="nonus">Non-US / Overseas</option>
+              <option value="flagged">Any Risk Flag</option>
+              <option value="vpn">VPN / Datacenter</option>
+              <option value="bot">Fast Bot Click (&lt;350ms)</option>
+              <option value="lang">Language / Clock Skew</option>
+              <option value="repeats">Tried to Re-Click</option>
+            </select>
+            <input id="searchInput" type="text" placeholder="Search color, hex, city, source..."
+              class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white w-56" />
+          </div>
+        </div>
+        <div id="matchSummary" class="text-[11px] text-slate-400"></div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="text-slate-400 border-b border-slate-800">
+                <th class="py-2.5 pr-3">#</th>
+                <th class="py-2.5 pr-3">Color (Family)</th>
+                <th class="py-2.5 pr-3">Location</th>
+                <th class="py-2.5 pr-3">Source / Device</th>
+                <th class="py-2.5 pr-3">Click Speed</th>
+                <th class="py-2.5 pr-3">Signals &amp; Flags</th>
+                <th class="py-2.5 pr-3">Repeats</th>
+                <th class="py-2.5">Action</th>
+              </tr>
+            </thead>
+            <tbody id="clicksBody" class="divide-y divide-slate-800/80"></tbody>
+          </table>
+        </div>
+
+        <!-- Recent Repeat Attempts -->
+        <div class="pt-3 border-t border-slate-800">
+          <h3 class="text-xs font-bold text-slate-300 mb-2">Recent Blocked Repeat Attempts</h3>
+          <div id="repeatsLog" class="text-[11px] text-slate-400 space-y-1 max-h-36 overflow-y-auto"></div>
+        </div>
+      </section>
+
+      <!-- Gemini / Nano Banana Easter Egg Portal -->
+      <section class="card p-5 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-base font-bold text-white">Easter Egg &amp; Gemini / Nano Banana Portal</h2>
+            <p class="text-xs text-slate-400">Uses your <code>GEMINI_API_KEY</code> stored in Apps Script Script Properties.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <span id="geminiKeyBadge" class="text-[11px] px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Key status: checking</span>
+            <button id="clearActiveEggBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer">Turn Off All Eggs</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div class="space-y-3">
+            <label class="block text-xs font-medium text-slate-300">Command / Prompt</label>
+            <textarea id="eggPrompt" rows="3" placeholder="e.g. Drop a silly floating rubber duck with a surprise confetti note for Friday!"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500"></textarea>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="runGeminiTextBtn" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white cursor-pointer">
+                Ask Gemini (Text/Effect)
+              </button>
+              <button id="runNanoBananaBtn" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 cursor-pointer">
+                Nano Banana Image
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Title</label>
+                <input id="eggTitleInput" type="text" placeholder="Surprise!" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Emoji</label>
+                <input id="eggEmojiInput" type="text" placeholder="🦆" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
+              </div>
+              <div class="sm:col-span-2">
+                <label class="block text-xs text-slate-400 mb-1">Message</label>
+                <input id="eggMsgInput" type="text" placeholder="You found today's secret drop!" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
+              </div>
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Optional Date (blank = Live Now)</label>
+                <input id="eggDateInput" type="date" class="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white" />
+              </div>
+              <div class="flex items-end pb-1">
+                <label class="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input id="eggConfettiInput" type="checkbox" checked class="rounded" /> Launch confetti burst
+                </label>
+              </div>
+            </div>
+
+            <div id="eggImagePreviewWrap" class="hidden items-center gap-3 p-2.5 rounded-xl bg-slate-900 border border-slate-800">
+              <img id="eggImagePreview" class="w-16 h-16 rounded-lg object-cover" alt="" />
+              <div class="text-xs text-slate-300">Nano Banana image ready to drop!</div>
+              <button id="removeEggImgBtn" class="ml-auto text-xs text-rose-400 cursor-pointer">Remove</button>
+            </div>
+
+            <button id="dropEggBtn" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer">
+              Save &amp; Drop Easter Egg
+            </button>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-slate-300">Saved Easter Eggs</div>
+            <div id="eggsList" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Password Change -->
+      <section class="card p-5 flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 class="text-sm font-bold text-white">Change Admin Password</h2>
+          <p class="text-xs text-slate-400">Default initial password is <code>PickMeAdmin!1</code> unless customized in Script Properties.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="newPwInput" type="password" placeholder="New password (8+ chars)" class="px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white" />
+          <button id="changePwBtn" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer">Update Password</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Reset Confirmation Modal -->
+  <div id="resetModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 p-4">
+    <div class="card w-full max-w-sm p-6 space-y-4">
+      <h3 class="text-lg font-bold text-white">Reset Game to 0?</h3>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        Permanently wipes all visitor records, repeat-attempt logs, visits, and used colors. Type <strong>RESET</strong> to confirm.
+      </p>
+      <input id="resetConfirmInput" type="text" placeholder="Type RESET" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" />
+      <div class="flex justify-end gap-2">
+        <button id="cancelResetBtn" class="px-4 py-2 rounded-xl bg-slate-800 text-xs font-semibold text-slate-200 cursor-pointer">Cancel</button>
+        <button id="confirmResetBtn" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer">Wipe &amp; Reset</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="mapTooltip" class="map-tooltip"></div>
+
+  <script>
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw3n9M5INJ2hsfKh1UZl9QYLL8P-aF9tA_GmoCW1d2F61UmhwzlxlX3vfQNY1eK59QdrQ/exec';
+    const ADMIN_TOK_KEY = '_pm_admin_tok_v1';
+
+    let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '';
+    let splitChart = null, countryChart = null, sourceChart = null, deviceChart = null, worldAtlasCache = null;
+
+    function isConfigured() { return APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith('https://'); }
+
+    function showToast(msg, isError) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.className = 'fixed bottom-5 right-5 z-50 px-4 py-3 rounded-xl text-sm font-medium shadow-xl border ' +
+        (isError ? 'bg-rose-950 border-rose-700 text-rose-100' : 'bg-slate-900 border-slate-700 text-emerald-300');
+      t.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => t.classList.add('hidden'), 3400);
+    }
+
+    async function callApi(payload) {
+      const res = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload)
+      });
+      return res.json();
+    }
+
+    function getColorFamily(hex) {
+      const c = String(hex || '#888888').replace('#', '');
+      const r = (parseInt(c.slice(0,2),16) || 0) / 255;
+      const g = (parseInt(c.slice(2,4),16) || 0) / 255;
+      const b = (parseInt(c.slice(4,6),16) || 0) / 255;
+      const max = Math.max(r,g,b), min = Math.min(r,g,b);
+      let h = 0, s = 0, l = (max+min)/2;
+      if (max !== min) {
+        const d = max - min;
+        s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+        else if (max === g) h = (b - r) / d + 2;
+        else h = (r - g) / d + 4;
+        h /= 6;
+      }
+      if (s < 0.14) return 'gray';
+      const deg = h * 360;
+      if (deg < 16 || deg >= 345) return 'red';
+      if (deg < 42) return 'orange';
+      if (deg < 68) return 'yellow';
+      if (deg < 98) return 'lime';
+      if (deg < 162) return 'green';
+      if (deg < 194) return 'teal';
+      if (deg < 252) return 'blue';
+      if (deg < 298) return 'purple';
+      return 'pink';
+    }
+
+    function hasAnyFlag(c) { return Boolean(c.tzMismatch || c.vpnSuspect || c.botSpeed || c.langSkew); }
+
+    /* ---- Auth ---- */
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pw = document.getElementById('pwInput').value;
+      const errEl = document.getElementById('loginError');
+      errEl.classList.add('hidden');
+      if (!isConfigured()) { errEl.textContent = 'Set APPS_SCRIPT_URL in admin.html first.'; errEl.classList.remove('hidden'); return; }
+      try {
+        const res = await callApi({ action: 'adminLogin', password: pw });
+        if (res.ok && res.adminToken) {
+          adminToken = res.adminToken;
+          try { localStorage.setItem(ADMIN_TOK_KEY, adminToken); } catch (ex) {}
+          document.getElementById('loginView').classList.add('hidden');
+          document.getElementById('adminView').classList.remove('hidden');
+          await loadAdminState();
+        } else { errEl.textContent = res.error || 'Login failed.'; errEl.classList.remove('hidden'); }
+      } catch (err) { errEl.textContent = 'Connection error: ' + err.message; errEl.classList.remove('hidden'); }
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', () => {
+      adminToken = '';
+      try { localStorage.removeItem(ADMIN_TOK_KEY); } catch (ex) {}
+      document.getElementById('adminView').classList.add('hidden');
+      document.getElementById('loginView').classList.remove('hidden');
+    });
+
+    document.getElementById('refreshBtn').addEventListener('click', loadAdminState);
+
+    async function loadAdminState() {
+      try {
+        const res = await callApi({ action: 'adminState', adminToken });
+        if (!res.ok) { showToast(res.error || 'Session expired', true); document.getElementById('logoutBtn').click(); return; }
+        currentState = res.state || {};
+        allClicks = res.clicks || [];
+        allRepeats = res.repeats || [];
+        allEggs = res.eggs || [];
+        document.getElementById('geminiKeyBadge').textContent = res.hasGeminiKey ? 'Gemini Key: Connected' : 'Gemini Key: Missing';
+        renderDashboard();
+      } catch (err) { showToast('Failed to load state: ' + err.message, true); }
+    }
+
+    function renderDashboard() {
+      const total = Number(currentState.count ?? allClicks.length);
+      const visits = Math.max(total, Number(currentState.visits || total));
+      const us = allClicks.filter(c => (c.countryCode || '').toUpperCase() === 'US').length;
+      const nonUs = allClicks.length - us;
+      const flags = allClicks.filter(hasAnyFlag).length;
+      const repeats = Number(currentState.repeatAttempts || allRepeats.length);
+      const bouncePct = visits > 0 ? Math.round(((visits - total) / visits) * 100) : 0;
+
+      document.getElementById('kpiTotal').textContent = total;
+      document.getElementById('kpiUs').textContent = us;
+      document.getElementById('kpiNonUs').textContent = nonUs;
+      document.getElementById('kpiFlags').textContent = flags;
+      document.getElementById('kpiRepeats').textContent = repeats;
+      document.getElementById('kpiBounce').textContent = visits > 0 ? bouncePct + '%' : '—';
+      document.getElementById('kpiVisitsSub').textContent = visits + ' visits • ' + Math.max(0, visits - total) + ' hesitated';
+
+      const btnHex = currentState.buttonColor || '#8B5CF6';
+      const bgHex = currentState.bgColor || '#45B66E';
+      document.getElementById('curBtnSwatch').style.backgroundColor = btnHex;
+      document.getElementById('curBtnHex').textContent = btnHex;
+      document.getElementById('curBgSwatch').style.backgroundColor = bgHex;
+      document.getElementById('curBgHex').textContent = bgHex;
+
+      renderCharts(us, nonUs, flags);
+      renderHeatmap();
+      renderMap();
+      renderClicksTable();
+      renderRepeatsLog();
+      renderEggsList();
+    }
+
+    function renderCharts(us, nonUs, flags) {
+      const cleanUs = Math.max(0, us - allClicks.filter(c => (c.countryCode || '').toUpperCase() === 'US' && hasAnyFlag(c)).length);
+      if (splitChart) splitChart.destroy();
+      splitChart = new Chart(document.getElementById('splitChart'), {
+        type: 'doughnut',
+        data: { labels: ['US (Clean)', 'Overseas', 'Flagged'], datasets: [{ data: [cleanUs, nonUs, flags], backgroundColor: ['#10B981', '#38BDF8', '#F59E0B'], borderWidth: 0 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { labels: { color: '#CBD5E1', boxWidth: 10, font: { size: 11 } } } } }
+      });
+
+      const cc = {};
+      allClicks.forEach(c => { const k = c.country || 'Unknown'; cc[k] = (cc[k] || 0) + 1; });
+      const topC = Object.entries(cc).sort((a,b)=>b[1]-a[1]).slice(0,6);
+      if (countryChart) countryChart.destroy();
+      countryChart = new Chart(document.getElementById('countryChart'), {
+        type: 'bar',
+        data: { labels: topC.map(x=>x[0]), datasets: [{ data: topC.map(x=>x[1]), backgroundColor: '#8B5CF6', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94A3B8', precision: 0 }, grid: { color: '#1E293B' } }, y: { ticks: { color: '#E2E8F0', font: { size: 11 } }, grid: { display: false } } } }
+      });
+
+      const src = {};
+      allClicks.forEach(c => { const k = c.source || 'Direct'; src[k] = (src[k] || 0) + 1; });
+      const topS = Object.entries(src).sort((a,b)=>b[1]-a[1]).slice(0,6);
+      if (sourceChart) sourceChart.destroy();
+      sourceChart = new Chart(document.getElementById('sourceChart'), {
+        type: 'bar',
+        data: { labels: topS.map(x=>x[0]), datasets: [{ data: topS.map(x=>x[1]), backgroundColor: '#38BDF8', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94A3B8', precision: 0 }, grid: { color: '#1E293B' } }, y: { ticks: { color: '#E2E8F0', font: { size: 11 } }, grid: { display: false } } } }
+      });
+
+      const dev = {};
+      allClicks.forEach(c => { const k = (c.deviceType || 'Desktop') + ' • ' + (c.os || 'Other'); dev[k] = (dev[k] || 0) + 1; });
+      const topD = Object.entries(dev).sort((a,b)=>b[1]-a[1]).slice(0,6);
+      if (deviceChart) deviceChart.destroy();
+      deviceChart = new Chart(document.getElementById('deviceChart'), {
+        type: 'bar',
+        data: { labels: topD.map(x=>x[0]), datasets: [{ data: topD.map(x=>x[1]), backgroundColor: '#10B981', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, indexAxis: 'y', plugins: { legend: { display: false } }, scales: { x: { ticks: { color: '#94A3B8', precision: 0 }, grid: { color: '#1E293B' } }, y: { ticks: { color: '#E2E8F0', font: { size: 11 } }, grid: { display: false } } } }
+      });
+    }
+
+    function renderHeatmap() {
+      const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+      let maxVal = 1;
+      allClicks.forEach(c => {
+        if (!c.timestamp) return;
+        const d = new Date(c.timestamp);
+        if (isNaN(d.getTime())) return;
+        // Convert to US Mountain Time (America/Denver)
+        const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Denver', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(d);
+        const wd = (parts.find(p => p.type === 'weekday') || {}).value;
+        let hr = parseInt((parts.find(p => p.type === 'hour') || {}).value, 10);
+        if (hr === 24) hr = 0;
+        const di = days.indexOf(wd);
+        if (di >= 0 && hr >= 0 && hr < 24) {
+          grid[di][hr]++;
+          if (grid[di][hr] > maxVal) maxVal = grid[di][hr];
+        }
+      });
+
+      const el = document.getElementById('heatmapGrid');
+      el.innerHTML = days.map((day, di) => {
+        const cells = grid[di].map((val, hr) => {
+          const alpha = val === 0 ? 0.08 : 0.25 + (val / maxVal) * 0.75;
+          const color = val === 0 ? '#1E293B' : `rgba(139, 92, 246, ${alpha.toFixed(2)})`;
+          return `<div class="hm-cell" style="background:${color}" title="${day} ${hr}:00 MT — ${val} clicks"></div>`;
+        }).join('');
+        return `<div class="flex items-center gap-1.5"><span class="w-7 text-slate-400 text-right">${day}</span><div class="grid gap-[2px] flex-1" style="grid-template-columns:repeat(24,minmax(0,1fr))">${cells}</div></div>`;
+      }).join('');
+    }
+
+    async function renderMap() {
+      const container = document.getElementById('mapContainer');
+      const w = container.clientWidth || 680, h = container.clientHeight || 360;
+      container.innerHTML = '';
+      const svg = d3.select(container).append('svg').attr('width', '100%').attr('height', '100%').attr('viewBox', `0 0 ${w} ${h}`);
+      const projection = d3.geoNaturalEarth1().scale(w / 5.7).translate([w / 2, h / 1.9]);
+      const path = d3.geoPath(projection);
+      try {
+        if (!worldAtlasCache) worldAtlasCache = await d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json');
+        const countries = topojson.feature(worldAtlasCache, worldAtlasCache.objects.countries);
+        svg.append('g').selectAll('path').data(countries.features).join('path')
+          .attr('d', path).attr('fill', '#1E293B').attr('stroke', '#0F172A').attr('stroke-width', 0.6);
+      } catch (e) {}
+
+      const tooltip = document.getElementById('mapTooltip');
+      allClicks.filter(c => c.lat !== null && c.lng !== null && !isNaN(c.lat) && !isNaN(c.lng)).forEach(c => {
+        const pt = projection([c.lng, c.lat]);
+        if (!pt) return;
+        const flagged = hasAnyFlag(c);
+        const g = svg.append('g').attr('transform', `translate(${pt[0]},${pt[1]})`).style('cursor', 'pointer');
+        if (flagged) g.append('circle').attr('r', 6).attr('fill', 'none').attr('stroke', '#F59E0B').attr('stroke-width', 2).attr('class', 'pulse-ring');
+        g.append('circle').attr('r', 6).attr('fill', c.colorHex || '#8B5CF6').attr('stroke', '#FFFFFF').attr('stroke-width', 1.5)
+          .on('mouseenter', () => {
+            const tags = [];
+            if (c.tzMismatch) tags.push('TZ Mismatch');
+            if (c.vpnSuspect) tags.push('VPN/Cloud');
+            if (c.botSpeed) tags.push('Fast Bot');
+            if (c.langSkew) tags.push('Lang/Clock Skew');
+            tooltip.innerHTML = `<div class="font-bold text-white">#${c.number} • ${esc(c.colorName)}</div>
+              <div class="text-slate-300 mt-0.5">${esc([c.city, c.region, c.country].filter(Boolean).join(', '))}</div>
+              <div class="text-slate-400">${esc(c.isp || '')} • ${esc(c.source || 'Direct')}</div>
+              ${tags.length ? '<div class="text-amber-400 font-semibold mt-1">⚠ ' + esc(tags.join(', ')) + '</div>' : ''}`;
+            tooltip.style.display = 'block';
+          })
+          .on('mousemove', ev => { tooltip.style.left = (ev.clientX + 14) + 'px'; tooltip.style.top = (ev.clientY + 14) + 'px'; })
+          .on('mouseleave', () => { tooltip.style.display = 'none'; });
+      });
+    }
+
+    document.getElementById('filterSelect').addEventListener('change', renderClicksTable);
+    document.getElementById('colorFamilySelect').addEventListener('change', renderClicksTable);
+    document.getElementById('searchInput').addEventListener('input', renderClicksTable);
+
+    function renderClicksTable() {
+      const mode = document.getElementById('filterSelect').value;
+      const fam = document.getElementById('colorFamilySelect').value;
+      const q = document.getElementById('searchInput').value.toLowerCase().trim();
+
+      const rows = allClicks.filter(c => {
+        const cFam = getColorFamily(c.colorHex);
+        if (fam !== 'all' && cFam !== fam) return false;
+        if (mode === 'us' && (c.countryCode || '').toUpperCase() !== 'US') return false;
+        if (mode === 'nonus' && (c.countryCode || '').toUpperCase() === 'US') return false;
+        if (mode === 'flagged' && !hasAnyFlag(c)) return false;
+        if (mode === 'vpn' && !c.vpnSuspect) return false;
+        if (mode === 'bot' && !c.botSpeed) return false;
+        if (mode === 'lang' && !c.langSkew) return false;
+        if (mode === 'repeats' && !(c.repeatCount > 0)) return false;
+        if (q) {
+          const hay = [c.colorName, c.colorHex, cFam, c.city, c.region, c.country, c.isp, c.ip, c.source, c.deviceType, c.os, c.number].join(' ').toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      document.getElementById('matchSummary').textContent = `Showing ${rows.length} of ${allClicks.length} entries` + (fam !== 'all' ? ` in ${fam.toUpperCase()} color family` : '');
+
+      const body = document.getElementById('clicksBody');
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="8" class="py-6 text-center text-slate-500">No matching clicks found.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = rows.map(c => {
+        const cFam = getColorFamily(c.colorHex);
+        const badges = [];
+        if (c.tzMismatch) badges.push('<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">TZ</span>');
+        if (c.vpnSuspect) badges.push('<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300">VPN</span>');
+        if (c.botSpeed) badges.push('<span class="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300">Bot</span>');
+        if (c.langSkew) badges.push('<span class="px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">Lang</span>');
+        const speedTxt = c.timeToClickMs !== null && c.timeToClickMs !== '' ? (c.timeToClickMs / 1000).toFixed(2) + 's' : '—';
+        return `
+        <tr class="hover:bg-slate-800/40">
+          <td class="py-2.5 pr-3 font-bold text-white">#${c.number}</td>
+          <td class="py-2.5 pr-3">
+            <div class="flex items-center gap-2">
+              <span class="w-4 h-4 rounded-md border border-white/50 inline-block flex-shrink-0" style="background:${esc(c.colorHex)}"></span>
+              <div>
+                <div class="text-slate-200 font-medium">${esc(c.colorName)}</div>
+                <div class="text-[10px] text-slate-500 font-mono">${esc(cFam.toUpperCase())} • ${esc(c.colorHex)}</div>
+              </div>
+            </div>
+          </td>
+          <td class="py-2.5 pr-3 text-slate-300"><div>${esc([c.city, c.region, c.country].filter(Boolean).join(', ') || 'Unknown')}</div><div class="text-[10px] text-slate-500">${esc(c.isp || '')}</div></td>
+          <td class="py-2.5 pr-3 text-slate-300"><div>${esc(c.source || 'Direct')}</div><div class="text-[10px] text-slate-500">${esc(c.deviceType)} • ${esc(c.os)} • ${esc(c.browser)}</div></td>
+          <td class="py-2.5 pr-3 font-mono ${c.botSpeed ? 'text-purple-300 font-semibold' : 'text-slate-300'}">${speedTxt}</td>
+          <td class="py-2.5 pr-3"><div class="flex flex-wrap gap-1">${badges.length ? badges.join('') : '<span class="text-emerald-400">Clean</span>'}</div></td>
+          <td class="py-2.5 pr-3 font-semibold ${c.repeatCount > 0 ? 'text-rose-400' : 'text-slate-500'}">${c.repeatCount || 0}</td>
+          <td class="py-2.5"><button data-del="${c.number}" class="text-rose-400 hover:text-rose-300 cursor-pointer">Delete</button></td>
+        </tr>`;
+      }).join('');
+
+      body.querySelectorAll('[data-del]').forEach(btn => {
+        btn.addEventListener('click', async () => {
+          const num = Number(btn.dataset.del);
+          const res = await callApi({ action: 'adminDeleteClick', adminToken, number: num });
+          if (res.ok) { showToast('Deleted #' + num); await loadAdminState(); }
+        });
+      });
+    }
+
+    function renderRepeatsLog() {
+      const el = document.getElementById('repeatsLog');
+      if (!allRepeats.length) {
+        el.innerHTML = '<div class="text-slate-500">No blocked repeat attempts yet.</div>';
+        return;
+      }
+      el.innerHTML = allRepeats.map(r => `
+        <div class="flex flex-wrap items-center gap-2 py-1 border-b border-slate-800/50">
+          <span class="text-rose-400 font-semibold">Blocked #${r.matchedNumber}</span>
+          <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">matched by ${esc(r.matchReason)}</span>
+          <span>${esc([r.city, r.country].filter(Boolean).join(', '))}</span>
+          <span class="text-slate-500">${esc(r.isp || '')}</span>
+          <span class="ml-auto text-slate-500">${esc((r.timestamp || '').slice(0, 16).replace('T', ' '))}</span>
+        </div>`).join('');
+    }
+
+    document.getElementById('exportCsvBtn').addEventListener('click', () => {
+      const headers = ['number','timestamp','colorName','colorHex','colorFamily','country','countryCode','region','city','lat','lng','ip','isp','browserTz','ipTz','tzMismatch','vpnSuspect','langSkew','browserLang','timeToClickMs','botSpeed','source','referrer','deviceType','os','browser','repeatCount'];
+      const lines = [headers.join(',')];
+      allClicks.forEach(c => {
+        const obj = Object.assign({}, c, { colorFamily: getColorFamily(c.colorHex) });
+        lines.push(headers.map(h => '"' + String(obj[h] ?? '').replace(/"/g, '""') + '"').join(','));
+      });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+      a.download = 'pick_me_analytics.csv';
+      a.click();
+    });
+
+    /* ---- Easter Eggs & Gemini / Nano Banana ---- */
+    document.getElementById('runGeminiTextBtn').addEventListener('click', async () => {
+      const prompt = document.getElementById('eggPrompt').value.trim();
+      if (!prompt) return showToast('Enter a command for Gemini first.', true);
+      showToast('Asking Gemini...');
+      const res = await callApi({ action: 'adminGeminiCommand', adminToken, mode: 'text', prompt });
+      if (res.ok) {
+        document.getElementById('eggTitleInput').value = res.title || '';
+        document.getElementById('eggMsgInput').value = res.message || '';
+        document.getElementById('eggEmojiInput').value = res.emoji || '✨';
+        document.getElementById('eggConfettiInput').checked = Boolean(res.confetti);
+        showToast('Gemini filled in your Easter egg!');
+      } else showToast(res.error || 'Gemini failed', true);
+    });
+
+    document.getElementById('runNanoBananaBtn').addEventListener('click', async () => {
+      const prompt = document.getElementById('eggPrompt').value.trim();
+      if (!prompt) return showToast('Enter an image prompt for Nano Banana first.', true);
+      showToast('Generating with Nano Banana...');
+      const res = await callApi({ action: 'adminGeminiCommand', adminToken, mode: 'image', prompt });
+      if (res.ok && res.imageUrl) {
+        pendingEggImg = res.imageUrl;
+        document.getElementById('eggImagePreview').src = pendingEggImg;
+        document.getElementById('eggImagePreviewWrap').classList.remove('hidden');
+        document.getElementById('eggImagePreviewWrap').classList.add('flex');
+        if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Surprise Drop';
+        if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt;
+        showToast('Nano Banana image ready!');
+      } else showToast(res.error || 'Nano Banana failed', true);
+    });
+
+    document.getElementById('removeEggImgBtn').addEventListener('click', () => {
+      pendingEggImg = '';
+      document.getElementById('eggImagePreviewWrap').classList.add('hidden');
+      document.getElementById('eggImagePreviewWrap').classList.remove('flex');
+    });
+
+    document.getElementById('dropEggBtn').addEventListener('click', async () => {
+      const res = await callApi({
+        action: 'adminDropEgg', adminToken, type: pendingEggImg ? 'image' : 'message',
+        title: document.getElementById('eggTitleInput').value.trim() || 'Surprise!',
+        message: document.getElementById('eggMsgInput').value.trim(),
+        emoji: document.getElementById('eggEmojiInput').value.trim() || '✨',
+        imageUrl: pendingEggImg, confetti: document.getElementById('eggConfettiInput').checked,
+        scheduledDate: document.getElementById('eggDateInput').value,
+        prompt: document.getElementById('eggPrompt').value.trim(), active: true
+      });
+      if (res.ok) { pendingEggImg = ''; document.getElementById('eggImagePreviewWrap').classList.add('hidden'); showToast('Easter egg dropped!'); await loadAdminState(); }
+      else showToast(res.error || 'Failed to save egg', true);
+    });
+
+    document.getElementById('clearActiveEggBtn').addEventListener('click', async () => {
+      const res = await callApi({ action: 'adminClearActiveEgg', adminToken });
+      if (res.ok) { showToast('All Easter eggs turned off.'); await loadAdminState(); }
+    });
+
+    function renderEggsList() {
+      const wrap = document.getElementById('eggsList');
+      if (!allEggs.length) { wrap.innerHTML = '<div class="text-xs text-slate-500 p-4 rounded-xl bg-slate-900/60 border border-slate-800">No Easter eggs saved yet.</div>'; return; }
+      wrap.innerHTML = allEggs.map(e => `
+        <div class="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center gap-3">
+          ${e.imageUrl ? `<img src="${esc(e.imageUrl)}" class="w-10 h-10 rounded-lg object-cover" alt="" />` : `<span class="text-2xl">${esc(e.emoji || '✨')}</span>`}
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-bold text-white truncate">${esc(e.title)}</div>
+            <div class="text-[11px] text-slate-400 truncate">${esc(e.message)} ${e.scheduledDate ? '• ' + esc(e.scheduledDate) : '• Live'}</div>
+          </div>
+          <button data-toggle-egg="${esc(e.id)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${e.active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${e.active ? 'ON' : 'OFF'}</button>
+          <button data-del-egg="${esc(e.id)}" class="text-xs text-rose-400 cursor-pointer">×</button>
+        </div>`).join('');
+      wrap.querySelectorAll('[data-toggle-egg]').forEach(btn => btn.addEventListener('click', async () => { await callApi({ action: 'adminToggleEgg', adminToken, id: btn.dataset.toggleEgg }); await loadAdminState(); }));
+      wrap.querySelectorAll('[data-del-egg]').forEach(btn => btn.addEventListener('click', async () => { await callApi({ action: 'adminDeleteEgg', adminToken, id: btn.dataset.delEgg }); await loadAdminState(); }));
+    }
+
+    document.getElementById('openResetModalBtn').addEventListener('click', () => {
+      document.getElementById('resetConfirmInput').value = '';
+      document.getElementById('resetModal').classList.remove('hidden'); document.getElementById('resetModal').classList.add('flex');
+    });
+    document.getElementById('cancelResetBtn').addEventListener('click', () => {
+      document.getElementById('resetModal').classList.add('hidden'); document.getElementById('resetModal').classList.remove('flex');
+    });
+    document.getElementById('confirmResetBtn').addEventListener('click', async () => {
+      if (document.getElementById('resetConfirmInput').value.trim() !== 'RESET') return showToast('Type RESET exactly.', true);
+      const res = await callApi({ action: 'adminReset', adminToken });
+      if (res.ok) {
+        document.getElementById('resetModal').classList.add('hidden'); document.getElementById('resetModal').classList.remove('flex');
+        showToast('Game reset to 0!'); await loadAdminState();
+      } else showToast(res.error || 'Reset failed', true);
+    });
+
+    document.getElementById('changePwBtn').addEventListener('click', async () => {
+      const pw = document.getElementById('newPwInput').value;
+      if (pw.length < 8) return showToast('Use at least 8 characters.', true);
+      const res = await callApi({ action: 'adminChangePassword', adminToken, newPassword: pw });
+      if (res.ok) { showToast('Password changed — sign in again.'); document.getElementById('logoutBtn').click(); }
+      else showToast(res.error || 'Error updating password', true);
+    });
+
+    function esc(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+    if (!isConfigured()) {
+      document.getElementById('configWarn').classList.remove('hidden');
+    } else {
+      try {
+        const saved = localStorage.getItem(ADMIN_TOK_KEY);
+        if (saved) { adminToken = saved; document.getElementById('loginView').classList.add('hidden'); document.getElementById('adminView').classList.remove('hidden'); loadAdminState(); }
+      } catch (e) {}
+    }
+
+    window.addEventListener('resize', () => { if (!document.getElementById('adminView').classList.contains('hidden')) renderMap(); });
+  </script>
+</body>
+</html>
