@@ -255,8 +255,18 @@
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="space-y-3">
-            <label class="block text-xs font-medium text-slate-300">Command / Prompt <span class="text-slate-500 font-normal">(no character limit)</span></label>
-            <textarea id="eggPrompt" rows="5" placeholder="Describe any full-screen interactive cursor animation: e.g. A duck that waddles &amp; sprints away from the cursor (and opens a link when caught), a beach ball the cursor can roll &amp; bounce, or a static-charged hand that makes styrofoam balls float and scatter!"
+            <div class="flex items-center justify-between">
+              <label class="block text-xs font-medium text-slate-300">AI Studio Chat <span class="text-slate-500 font-normal">(build, ask for help, preview &amp; tweak — no character limit)</span></label>
+              <button id="clearChatBtn" type="button" class="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer">Clear Chat</button>
+            </div>
+            <div id="aiChatLog" class="h-56 overflow-y-auto rounded-xl bg-slate-950 border border-slate-800 p-3 space-y-2.5 text-xs">
+              <div class="flex justify-start">
+                <div class="max-w-[88%] px-3 py-2 rounded-2xl rounded-tl-sm bg-slate-800 text-slate-200">
+                  Describe any full-screen animation (duck fleeing cursor/finger, rolling ball, static-charged hand &amp; styrofoam balls, phone tilt toy) or ask me for help. After I build it, click <strong>Test Preview</strong>, then reply right here to request edits before posting live!
+                </div>
+              </div>
+            </div>
+            <textarea id="eggPrompt" rows="3" placeholder="Message Gemini or Nano Banana... (e.g. 'Make the duck faster and add tilt controls' or 'Why did the ball bounce too hard?')"
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500 resize-y"></textarea>
 
             <div class="flex flex-wrap items-center gap-2">
@@ -349,6 +359,12 @@
         <button id="dmCloseBtn" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-lg leading-none cursor-pointer">×</button>
       </div>
 
+      <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-wrap items-center gap-2">
+        <label for="dmLabelInput" class="text-[11px] font-semibold text-slate-300 whitespace-nowrap">Name / Tag:</label>
+        <input id="dmLabelInput" type="text" placeholder="e.g. Mom's phone, Jake, Suspect VPN..."
+          class="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-violet-500" />
+        <button id="dmSaveLabelBtn" type="button" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer">Save Tag</button>
+      </div>
       <div id="dmFlagsWrap" class="space-y-1.5"></div>
 
       <div id="dmGrid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs"></div>
@@ -383,7 +399,7 @@
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw3n9M5INJ2hsfKh1UZl9QYLL8P-aF9tA_GmoCW1d2F61UmhwzlxlX3vfQNY1eK59QdrQ/exec';
     const ADMIN_TOK_KEY = '_pm_admin_tok_v1';
 
-    let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '', pendingCustomCode = '';
+    let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '', pendingCustomCode = '', aiChatHistory = [];
     let splitChart = null, countryChart = null, sourceChart = null, deviceChart = null;
     let leafletMap = null, leafletMarkersLayer = null;
     let activeDetailClick = null;
@@ -443,8 +459,9 @@
       const fam = getColorFamily(c.colorHex);
 
       document.getElementById('dmSwatch').style.backgroundColor = c.colorHex || '#8B5CF6';
-      document.getElementById('dmTitle').textContent = `#${c.number} • ${c.colorName}`;
+      document.getElementById('dmTitle').textContent = `#${c.number}` + (c.label ? ` — ${c.label}` : '') + ` • ${c.colorName}`;
       document.getElementById('dmSubtitle').textContent = `${fam.toUpperCase()} family • ${c.colorHex} • ${(c.timestamp || '').replace('T', ' ').slice(0, 19)} UTC`;
+      document.getElementById('dmLabelInput').value = c.label || '';
 
       const flagNotes = [];
       if (c.tzMismatch) flagNotes.push({ label: 'TZ — Timezone Mismatch', color: 'amber', desc: `Browser timezone (${c.browserTz || 'unknown'}) doesn't match IP timezone (${c.ipTz || 'unknown'}) / country (${c.countryCode || 'XX'}).` });
@@ -501,6 +518,22 @@
       document.getElementById('detailModal').classList.add('hidden');
       document.getElementById('detailModal').classList.remove('flex');
     }
+    document.getElementById('dmSaveLabelBtn').addEventListener('click', async () => {
+      if (!activeDetailClick) return;
+      const newLabel = document.getElementById('dmLabelInput').value.trim();
+      const res = await callApi({ action: 'adminUpdateLabel', adminToken, number: activeDetailClick.number, label: newLabel });
+      if (res && res.ok) {
+        activeDetailClick.label = newLabel;
+        const target = allClicks.find(x => Number(x.number) === Number(activeDetailClick.number));
+        if (target) target.label = newLabel;
+        document.getElementById('dmTitle').textContent = `#${activeDetailClick.number}` + (newLabel ? ` — ${newLabel}` : '') + ` • ${activeDetailClick.colorName}`;
+        renderClicksTable();
+        renderMap();
+        showToast(newLabel ? `Saved tag "${newLabel}" for #${activeDetailClick.number}` : `Cleared tag for #${activeDetailClick.number}`);
+      } else {
+        showToast((res && res.error) || 'Failed to save tag', true);
+      }
+    });
     document.getElementById('dmCloseBtn').addEventListener('click', closeDetailModal);
     document.getElementById('dmDoneBtn').addEventListener('click', closeDetailModal);
     document.getElementById('detailModal').addEventListener('click', (e) => { if (e.target.id === 'detailModal') closeDetailModal(); });
@@ -623,7 +656,7 @@
           iconAnchor: [7, 7]
         });
         const marker = L.marker([c.lat, c.lng], { icon }).addTo(leafletMarkersLayer);
-        marker.bindTooltip(`<strong>#${c.number} • ${esc(c.colorName)}</strong><br/>${esc([c.city, c.region, c.country].filter(Boolean).join(', '))}`, { direction: 'top', offset: [0, -8] });
+        marker.bindTooltip(`<strong>#${c.number}${c.label ? ' (' + esc(c.label) + ')' : ''} • ${esc(c.colorName)}</strong><br/>${esc([c.city, c.region, c.country].filter(Boolean).join(', '))}`, { direction: 'top', offset: [0, -8] });
         marker.on('click', () => openVisitorModal(c.number));
       });
       window._lastMapCoords = coords;
@@ -732,7 +765,7 @@
             hasAnyFlag(c) ? 'flagged risk' : 'clean',
             c.repeatCount > 0 ? 'repeat reclick' : ''
           ].join(' ');
-          const hay = [c.colorName, c.colorHex, cFam, flagTerms, c.city, c.region, c.country, c.isp, c.ip, c.source, c.deviceType, c.os, c.number].join(' ').toLowerCase();
+          const hay = [c.label || '', c.colorName, c.colorHex, cFam, flagTerms, c.city, c.region, c.country, c.isp, c.ip, c.source, c.deviceType, c.os, c.number].join(' ').toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -756,7 +789,7 @@
         const speedTxt = c.timeToClickMs !== null && c.timeToClickMs !== '' ? (c.timeToClickMs / 1000).toFixed(2) + 's' : '—';
         return `
         <tr class="hover:bg-slate-800/40 cursor-pointer" data-row-inspect="${c.number}">
-          <td class="py-2.5 pr-3 font-bold text-white">#${c.number}</td>
+          <td class="py-2.5 pr-3 font-bold text-white whitespace-nowrap">#${c.number}${c.label ? `<div class="mt-0.5"><span class="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-500/30 text-violet-200 text-[10px] font-semibold">${esc(c.label)}</span></div>` : ''}</td>
           <td class="py-2.5 pr-3">
             <div class="flex items-center gap-2">
               <span class="w-4 h-4 rounded-md border border-white/50 inline-block flex-shrink-0" style="background:${esc(c.colorHex)}"></span>
@@ -806,7 +839,7 @@
     }
 
     document.getElementById('exportCsvBtn').addEventListener('click', () => {
-      const headers = ['number','timestamp','colorName','colorHex','colorFamily','country','countryCode','region','city','lat','lng','ip','isp','browserTz','ipTz','tzMismatch','vpnSuspect','langSkew','browserLang','timeToClickMs','botSpeed','source','referrer','deviceType','os','browser','repeatCount'];
+      const headers = ['number','label','timestamp','colorName','colorHex','colorFamily','country','countryCode','region','city','lat','lng','ip','isp','browserTz','ipTz','tzMismatch','vpnSuspect','langSkew','browserLang','timeToClickMs','botSpeed','source','referrer','deviceType','os','browser','repeatCount'];
       const lines = [headers.join(',')];
       allClicks.forEach(c => {
         const obj = Object.assign({}, c, { colorFamily: getColorFamily(c.colorHex) });
@@ -849,19 +882,61 @@
       } else showToast(res.error || 'Nano Banana failed', true);
     });
 
+    function appendChatBubble(role, text) {
+      const log = document.getElementById('aiChatLog');
+      const row = document.createElement('div');
+      row.className = 'flex ' + (role === 'user' ? 'justify-end' : 'justify-start');
+      const bubble = document.createElement('div');
+      bubble.className = 'max-w-[88%] px-3 py-2 rounded-2xl whitespace-pre-wrap break-words ' +
+        (role === 'user' ? 'rounded-tr-sm bg-violet-600 text-white' : 'rounded-tl-sm bg-slate-800 text-slate-100');
+      bubble.textContent = text;
+      row.appendChild(bubble);
+      log.appendChild(row);
+      log.scrollTop = log.scrollHeight;
+      aiChatHistory.push({ role, text });
+    }
+
+    document.getElementById('clearChatBtn').addEventListener('click', () => {
+      aiChatHistory = [];
+      document.getElementById('aiChatLog').innerHTML = '<div class="flex justify-start"><div class="max-w-[88%] px-3 py-2 rounded-2xl rounded-tl-sm bg-slate-800 text-slate-200">Chat cleared! Describe a new full-screen animation or ask me anything.</div></div>';
+    });
+
     document.getElementById('runGeminiInteractiveBtn').addEventListener('click', async () => {
-      const prompt = document.getElementById('eggPrompt').value.trim();
-      if (!prompt) return showToast('Describe the full-screen Easter egg first.', true);
-      showToast('Gemini is building your interactive full-screen animation...');
-      const res = await callApi({ action: 'adminGeminiCommand', adminToken, mode: 'interactive', prompt, existingImageUrl: pendingEggImg, existingCode: pendingCustomCode });
-      if (res.ok && res.customCode) {
-        pendingCustomCode = res.customCode;
-        document.getElementById('interactiveReadyWrap').classList.remove('hidden');
-        document.getElementById('interactiveReadyWrap').classList.add('flex');
-        if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Interactive Egg';
-        if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
-        showToast('Interactive animation built! Click Test Preview or Save & Drop.');
-      } else showToast(res.error || 'Failed to build interactive egg', true);
+      const inputEl = document.getElementById('eggPrompt');
+      const prompt = inputEl.value.trim();
+      if (!prompt) return showToast('Type a message or animation tweak first.', true);
+      appendChatBubble('user', prompt);
+      inputEl.value = '';
+      showToast('Thinking & building...');
+
+      const historyStr = aiChatHistory.slice(-8).map(m => (m.role === 'user' ? 'Admin: ' : 'AI: ') + m.text).join('\n');
+      const res = await callApi({
+        action: 'adminGeminiCommand',
+        adminToken,
+        mode: 'interactive',
+        prompt,
+        existingImageUrl: pendingEggImg,
+        existingCode: pendingCustomCode,
+        chatHistory: historyStr
+      });
+
+      if (res && res.ok) {
+        if (res.customCode) {
+          pendingCustomCode = res.customCode;
+          document.getElementById('interactiveReadyWrap').classList.remove('hidden');
+          document.getElementById('interactiveReadyWrap').classList.add('flex');
+          if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Interactive Egg';
+          if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
+          appendChatBubble('assistant', (res.reply || 'Updated your animation!') + ' (Click Test Preview to try it, or reply to tweak.)');
+          showToast('Animation ready! Click Test Preview.');
+        } else {
+          appendChatBubble('assistant', res.reply || 'Done!');
+        }
+      } else {
+        const errMsg = (res && res.error) || 'Request failed';
+        appendChatBubble('assistant', 'Error: ' + errMsg);
+        showToast(errMsg, true);
+      }
     });
 
     document.getElementById('previewInteractiveBtn').addEventListener('click', () => {
