@@ -251,17 +251,28 @@
 
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div class="space-y-3">
-            <label class="block text-xs font-medium text-slate-300">Command / Prompt</label>
-            <textarea id="eggPrompt" rows="3" placeholder="e.g. Drop a silly floating rubber duck with a surprise confetti note for Friday!"
-              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500"></textarea>
+            <label class="block text-xs font-medium text-slate-300">Command / Prompt <span class="text-slate-500 font-normal">(no character limit)</span></label>
+            <textarea id="eggPrompt" rows="5" placeholder="Describe any full-screen interactive cursor animation: e.g. A duck that waddles &amp; sprints away from the cursor (and opens a link when caught), a beach ball the cursor can roll &amp; bounce, or a static-charged hand that makes styrofoam balls float and scatter!"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500 resize-y"></textarea>
 
             <div class="flex flex-wrap items-center gap-2">
-              <button id="runGeminiTextBtn" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white cursor-pointer">
-                Ask Gemini (Text/Effect)
-              </button>
               <button id="runNanoBananaBtn" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-xs font-semibold text-slate-950 cursor-pointer">
-                Nano Banana Image
+                1. Nano Banana Image
               </button>
+              <button id="runGeminiInteractiveBtn" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white cursor-pointer">
+                Build / Tweak Full-Screen Animation
+              </button>
+              <button id="runGeminiTextBtn" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-xs font-semibold text-white cursor-pointer">
+                Quick Banner (Text)
+              </button>
+            </div>
+
+            <div id="interactiveReadyWrap" class="hidden items-center justify-between gap-2 p-2.5 rounded-xl bg-violet-950/40 border border-violet-700/50 text-xs text-violet-200">
+              <span>Interactive full-screen Easter egg generated!</span>
+              <div class="flex items-center gap-2">
+                <button id="previewInteractiveBtn" class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-semibold cursor-pointer">Test Preview</button>
+                <button id="clearInteractiveBtn" class="text-rose-300 cursor-pointer">Remove</button>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-800">
@@ -335,13 +346,16 @@
     </div>
   </div>
 
+  <!-- Admin Interactive Egg Preview Overlay -->
+  <iframe id="adminEggPreviewFrame" title="Easter Egg Preview" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+    class="fixed inset-0 w-screen h-screen z-[70] border-0 hidden bg-slate-950/40 backdrop-blur-[1px]"></iframe>
   <div id="mapTooltip" class="map-tooltip"></div>
 
   <script>
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw3n9M5INJ2hsfKh1UZl9QYLL8P-aF9tA_GmoCW1d2F61UmhwzlxlX3vfQNY1eK59QdrQ/exec';
     const ADMIN_TOK_KEY = '_pm_admin_tok_v1';
 
-    let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '';
+    let adminToken = '', allClicks = [], allRepeats = [], allEggs = [], currentState = {}, pendingEggImg = '', pendingCustomCode = '';
     let splitChart = null, countryChart = null, sourceChart = null, deviceChart = null, worldAtlasCache = null;
 
     function isConfigured() { return APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith('https://'); }
@@ -703,9 +717,45 @@
         document.getElementById('eggImagePreviewWrap').classList.remove('hidden');
         document.getElementById('eggImagePreviewWrap').classList.add('flex');
         if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Surprise Drop';
-        if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt;
-        showToast('Nano Banana image ready!');
+        if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
+        showToast('Nano Banana image saved to Drive & attached! Now click Build Interactive Egg or Drop.');
       } else showToast(res.error || 'Nano Banana failed', true);
+    });
+
+    document.getElementById('runGeminiInteractiveBtn').addEventListener('click', async () => {
+      const prompt = document.getElementById('eggPrompt').value.trim();
+      if (!prompt) return showToast('Describe the full-screen Easter egg first.', true);
+      showToast('Gemini is building your interactive full-screen Easter egg...');
+      const res = await callApi({ action: 'adminGeminiCommand', adminToken, mode: 'interactive', prompt, existingImageUrl: pendingEggImg, existingCode: pendingCustomCode });
+      if (res.ok && res.customCode) {
+        pendingCustomCode = res.customCode;
+        document.getElementById('interactiveReadyWrap').classList.remove('hidden');
+        document.getElementById('interactiveReadyWrap').classList.add('flex');
+        if (!document.getElementById('eggTitleInput').value) document.getElementById('eggTitleInput').value = res.title || 'Interactive Egg';
+        if (!document.getElementById('eggMsgInput').value) document.getElementById('eggMsgInput').value = res.message || prompt.slice(0, 140);
+        showToast('Interactive egg built! Click Test Preview or Save & Drop.');
+      } else showToast(res.error || 'Failed to build interactive egg', true);
+    });
+
+    document.getElementById('previewInteractiveBtn').addEventListener('click', () => {
+      if (!pendingCustomCode) return;
+      const frame = document.getElementById('adminEggPreviewFrame');
+      frame.srcdoc = pendingCustomCode;
+      frame.classList.remove('hidden');
+    });
+
+    document.getElementById('clearInteractiveBtn').addEventListener('click', () => {
+      pendingCustomCode = '';
+      document.getElementById('interactiveReadyWrap').classList.add('hidden');
+      document.getElementById('interactiveReadyWrap').classList.remove('flex');
+    });
+
+    window.addEventListener('message', (ev) => {
+      if (ev && ev.data && ev.data.type === 'CLOSE_EGG') {
+        const frame = document.getElementById('adminEggPreviewFrame');
+        frame.classList.add('hidden');
+        frame.removeAttribute('srcdoc');
+      }
     });
 
     document.getElementById('removeEggImgBtn').addEventListener('click', () => {
@@ -716,16 +766,26 @@
 
     document.getElementById('dropEggBtn').addEventListener('click', async () => {
       const res = await callApi({
-        action: 'adminDropEgg', adminToken, type: pendingEggImg ? 'image' : 'message',
+        action: 'adminDropEgg', adminToken,
+        type: pendingCustomCode ? 'interactive' : (pendingEggImg ? 'image' : 'message'),
         title: document.getElementById('eggTitleInput').value.trim() || 'Surprise!',
         message: document.getElementById('eggMsgInput').value.trim(),
         emoji: document.getElementById('eggEmojiInput').value.trim() || '✨',
-        imageUrl: pendingEggImg, confetti: document.getElementById('eggConfettiInput').checked,
+        imageUrl: pendingEggImg,
+        customCode: pendingCustomCode,
+        confetti: document.getElementById('eggConfettiInput').checked,
         scheduledDate: document.getElementById('eggDateInput').value,
-        prompt: document.getElementById('eggPrompt').value.trim(), active: true
+        prompt: document.getElementById('eggPrompt').value.trim(),
+        active: true
       });
-      if (res.ok) { pendingEggImg = ''; document.getElementById('eggImagePreviewWrap').classList.add('hidden'); showToast('Easter egg dropped!'); await loadAdminState(); }
-      else showToast(res.error || 'Failed to save egg', true);
+      if (res.ok) {
+        pendingEggImg = '';
+        pendingCustomCode = '';
+        document.getElementById('eggImagePreviewWrap').classList.add('hidden');
+        document.getElementById('interactiveReadyWrap').classList.add('hidden');
+        showToast('Easter egg saved & turned ON live!');
+        await loadAdminState();
+      } else showToast(res.error || 'Failed to save egg', true);
     });
 
     document.getElementById('clearActiveEggBtn').addEventListener('click', async () => {
@@ -746,7 +806,12 @@
           <button data-toggle-egg="${esc(e.id)}" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${e.active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'}">${e.active ? 'ON' : 'OFF'}</button>
           <button data-del-egg="${esc(e.id)}" class="text-xs text-rose-400 cursor-pointer">×</button>
         </div>`).join('');
-      wrap.querySelectorAll('[data-toggle-egg]').forEach(btn => btn.addEventListener('click', async () => { await callApi({ action: 'adminToggleEgg', adminToken, id: btn.dataset.toggleEgg }); await loadAdminState(); }));
+      wrap.querySelectorAll('[data-toggle-egg]').forEach(btn => btn.addEventListener('click', async () => {
+        const res = await callApi({ action: 'adminToggleEgg', adminToken, id: btn.dataset.toggleEgg });
+        if (res && res.ok) showToast(res.active ? 'Easter egg turned ON!' : 'Easter egg turned OFF.');
+        else showToast((res && res.error) || 'Toggle failed', true);
+        await loadAdminState();
+      }));
       wrap.querySelectorAll('[data-del-egg]').forEach(btn => btn.addEventListener('click', async () => { await callApi({ action: 'adminDeleteEgg', adminToken, id: btn.dataset.delEgg }); await loadAdminState(); }));
     }
 
